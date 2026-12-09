@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Clear conversation (/clear, /clearview)",
+    "description": "Registers two session commands: /clear wipes the current session history and model context while keeping the session itself, its title, and its sidebar position; /clearview only clears the on-page transcript and turn rail while keeping the model's memory."
+  }
+}

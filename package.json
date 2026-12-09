@@ -1,0 +1,60 @@
+{
+  "name": "dsh-clear-command",
+  "version": "1.4.4",
+  "type": "module",
+  "description": "Adds /clear and /clearview to DeepSeek Harness: clear a session's history and model context while keeping its id, title and sidebar slot, or hide the transcript without touching model memory.",
+  "main": "lib/index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node test/self-test.mjs && node test/client-test.mjs",
+    "prepublishOnly": "npm test"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": "^0.1.5-rc.2"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "command",
+    "clear",
+    "session"
+  ],
+  "license": "MIT",
+  "author": "forwardzz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/forwardzz/dsh-clear-command.git"
+  },
+  "homepage": "https://github.com/forwardzz/dsh-clear-command#readme",
+  "bugs": {
+    "url": "https://github.com/forwardzz/dsh-clear-command/issues"
+  }
+}

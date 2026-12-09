@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+_agent_tmp/
+*.log
+.DS_Store
+tools/verify/v34.mjs
