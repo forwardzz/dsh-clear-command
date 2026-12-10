@@ -25,7 +25,7 @@ dsh plugin --profile tui add dsh-clear-command
 dsh plugin --profile tui add github:forwardzz/dsh-clear-command
 ```
 
-安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2`、Node `^22.19.0 || >=24.0.0`。
+安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2 || ^0.2.2-rc.5`、Node `^22.19.0 || >=24.0.0`。
 
 ## 说明
 
