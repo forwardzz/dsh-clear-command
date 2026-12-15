@@ -9,6 +9,10 @@ Adds `/clear` and `/clearview` to DeepSeek Harness.
 
 命令可直接在输入框发送，或从 `/` 命令面板选择，不会发起模型请求。`/clear` 遇到正在运行的任务会先取消；`/clearview` 不打断任务。
 
+### `/clear` 后的底部读数
+
+执行 `/clear` 后，输入框底部属于旧历史的统计会被清掉：轮次/步数与 tok/s 活动胶囊、token 用量与缓存命中胶囊、上下文占用环都不再显示旧数据。此后发出的第一条回复结算时，上下文环按新的请求重新显示，底部改为只统计 `/clear` 之后已完成的回合（轮数、步数、速度、token 与缓存命中）。`/clearview` 只切页面视图，不改动底部读数。
+
 ## 安装
 
 桌面版在 DSH 插件管理器里搜索 `dsh-clear-command` 安装（`desktop` profile 由 Electron 独占管理，不能用 `dsh plugin` 直接修改）。
@@ -25,12 +29,13 @@ dsh plugin --profile tui add dsh-clear-command
 dsh plugin --profile tui add github:forwardzz/dsh-clear-command
 ```
 
-安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2 || ^0.2.2-rc.5`、Node `^22.19.0 || >=24.0.0`。
+安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2 || ^0.2.2-rc.5 || ^0.3.0-rc.2`、Node `^22.19.0 || >=24.0.0`。
 
 ## 说明
 
 - `/clear` 是逻辑清空：会话日志仍是 append-only，旧事件不会物理删除；模型侧会保留一条「（会话已清空）」占位消息。
 - `/clearview` 的截断点记录在日志里，刷新或重启后仍按最后一次命令隐藏。
+- `/clear` 后底部统计只按 `/clear` 之后已结算的助手步骤计算；宿主整体投影仍保留全日志数据，插件只在显示层重置。
 - 只影响当前会话；其他会话、工作区文件和归档快照不受影响。
 
 ## License

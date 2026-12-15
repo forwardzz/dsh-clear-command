@@ -206,12 +206,41 @@ check(byKey.c1.visibility !== "hidden", "the /clear command row stays visible");
 check(byKey.u2.visibility === "visible", "post-clear message stays visible");
 check(replaced.at(-1).timeline !== undefined, "timeline is forwarded", JSON.stringify(replaced.at(-1).timeline));
 check(domAttrs.get("data-dsh-clear-visible-turn") === "2", "oldest surviving turn is published for the rail", String(domAttrs.get("data-dsh-clear-visible-turn")));
+check(domAttrs.get("data-dsh-clear-footer") === "1", "a /clear hands the footer over to the plugin");
+check(domAttrs.get("data-dsh-clear-fresh") === "0", "no post-clear assistant step means the context meter stays hidden");
 
 // ---- incremental apply: a new post-clear message ----
 builder.apply({ upserts: [node("u3", "message", 70, 3)], timeline: { turns: [] } });
 check(applied.length === 1, "incremental apply is forwarded");
 check(applied[0].upserts.length === 1, "only the upsert is forwarded");
 check(applied[0].upserts[0].visibility === "visible", "post-clear upsert stays visible");
+check(domAttrs.get("data-dsh-clear-fresh") === "0", "a fresh user message alone does not reveal the meter");
+
+const runningStep = {
+  key: "a1",
+  kind: "assistant-step",
+  anchorSeq: 62,
+  visibility: "visible",
+  data: { status: "running", finalNode: { turn: 3, usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0 } } },
+};
+builder.apply({ upserts: [runningStep], timeline: { turns: [] } });
+check(domAttrs.get("data-dsh-clear-fresh") === "0", "a running assistant step does not reveal the meter");
+const settledStep = {
+  key: "a1",
+  kind: "assistant-step",
+  anchorSeq: 62,
+  visibility: "visible",
+  data: {
+    status: "done",
+    finalNode: {
+      turn: 3,
+      usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 0 },
+      timing: { firstTokenTime: 1000, completedTime: 1500 },
+    },
+  },
+};
+builder.apply({ upserts: [settledStep], timeline: { turns: [] } });
+check(domAttrs.get("data-dsh-clear-fresh") === "1", "a settled post-clear assistant step reveals the refreshed context meter");
 
 // ---- incremental apply with a second /clear marker (70) ----
 builder.apply({ upserts: [command("c2", 75, 90, 4)], timeline: { turns: [] } });
@@ -221,12 +250,14 @@ check(second.u2.visibility === "hidden", "rows before the new marker are hidden"
 check(second.c2.visibility !== "hidden", "the newest /clear row stays visible");
 check(second.u3.visibility === "hidden", "rows between the two markers are hidden by the newest one", second.u3.key);
 check(domAttrs.get("data-dsh-clear-visible-turn") === "4", "published cut follows the newest marker", String(domAttrs.get("data-dsh-clear-visible-turn")));
+check(domAttrs.get("data-dsh-clear-fresh") === "0", "a newer /clear resets the fresh footer");
 
 // ---- no marker: nothing is hidden ----
 const fresh = definition.create();
 fresh.replace({ nodes: [node("a", "message", 1), node("b", "message", 2)], timeline: {} });
 check(replaced.at(-1).nodes.every((item) => item.visibility === "visible"), "no /clear marker leaves every row visible");
 check(domAttrs.has("data-dsh-clear-visible-turn") === false, "no marker clears the published rail cut");
+check(domAttrs.has("data-dsh-clear-footer") === false && domAttrs.has("data-dsh-clear-fresh") === false, "no /clear marker leaves the host footer untouched");
 
 // ---- /clearview: view-only cut uses the command's own seq ----
 const viewBuilder = definition.create();
@@ -256,9 +287,41 @@ viewBuilder.apply({ upserts: [viewCmd("v2", 120)], timeline: {} });
 const afterSecond = Object.fromEntries(replaced.at(-1).nodes.map((item) => [item.key, item]));
 check(afterSecond.v1.visibility === "hidden", "an earlier /clearview row is hidden by the newest");
 check(afterSecond.v2.visibility !== "hidden", "the newest /clearview row stays visible");
+check(domAttrs.get("data-dsh-clear-footer") === "1", "/clearview does not release the footer reset");
+check(domAttrs.get("data-dsh-clear-fresh") === "0", "/clearview never counts as fresh model memory");
+
+// ---- fresh footer statistics: only settled steps anchored after the newest /clear ----
+const helpers = mod.__test;
+const statsNodes = [
+  { key: "c1", kind: "command", data: { name: "clear", outcome: { kind: "success", sourceEventSeq: 50 } } },
+  { key: "a0", kind: "assistant-step", anchorSeq: 20, visibility: "visible", data: { status: "done", finalNode: { turn: 1, usage: { inputTokens: 1000, outputTokens: 500 }, timing: { firstTokenTime: 0, completedTime: 1000 } } } },
+  { key: "aHidden", kind: "assistant-step", anchorSeq: 70, visibility: "hidden", data: { status: "done", finalNode: { turn: 3, usage: { inputTokens: 7, outputTokens: 7 }, timing: { firstTokenTime: 0, completedTime: 1 } } } },
+  { key: "aRun", kind: "assistant-step", anchorSeq: 65, visibility: "visible", data: { status: "running", finalNode: { turn: 3, usage: { inputTokens: 9, outputTokens: 9 } } } },
+  { key: "a2", kind: "assistant-step", anchorSeq: 80, visibility: "visible", data: { status: "done", finalNode: { turn: 4, usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 900 }, timing: { firstTokenTime: 1000, completedTime: 1500 } } } },
+  { key: "a3", kind: "assistant-step", anchorSeq: 90, visibility: "visible", data: { status: "done", finalNode: { turn: 4, usage: { inputTokens: 200, outputTokens: 20, cacheReadTokens: 80 }, timing: { firstTokenTime: 2000, completedTime: 3000 } } } },
+  { key: "u4", kind: "message", anchorSeq: 95, visibility: "visible", data: {} },
+];
+const statsInfo = helpers?.computeFreshStats(statsNodes);
+check(statsInfo?.active === true && statsInfo.clearMarker === 50, "fresh stats anchor at the latest /clear marker", JSON.stringify(statsInfo));
+check(statsInfo?.activity?.turns === 2 && statsInfo?.activity?.steps === 3, "turns are distinct and post-clear settled steps count even when host-hidden", JSON.stringify(statsInfo?.activity));
+check(statsInfo?.activity?.speed === "51", "speed is total output tokens over summed decode windows", String(statsInfo?.activity?.speed));
+check(statsInfo?.usage?.uncachedInputTokens === 307 && statsInfo?.usage?.outputTokens === 77 && statsInfo?.usage?.cacheReadTokens === 980, "usage accumulates only post-clear settled steps", JSON.stringify(statsInfo?.usage));
+const statsReadings = helpers?.freshFooterReadings(statsInfo);
+check(statsReadings?.[0]?.text === "2 轮 3 步 · 51 tok/s", "activity pill mirrors the host wording", JSON.stringify(statsReadings));
+check(statsReadings?.[1]?.text === "1.4K tok · 缓存命中 76%", "usage pill mirrors host token formatting and cache share", JSON.stringify(statsReadings));
+const viewOnlyInfo = helpers?.computeFreshStats([
+  { key: "c1", kind: "command", data: { name: "clear", outcome: { kind: "success", sourceEventSeq: 50 } } },
+  { key: "v1", kind: "command", data: { name: "clearview", outcome: { kind: "success" } } },
+]);
+check(viewOnlyInfo?.active === true && viewOnlyInfo?.clearMarker === 50, "a later /clearview does not move the footer marker", JSON.stringify(viewOnlyInfo));
+check(helpers?.freshFooterReadings({ active: false }) === null, "sessions without /clear have no fresh footer");
+check(helpers?.formatTokens(999) === "999" && helpers?.formatTokens(1500) === "1.5K" && helpers?.formatTokens(57_900_000) === "57.9M", "token formatter matches host thresholds");
+check(helpers?.formatTokensPerSecond(9.94) === "9.9" && helpers?.formatTokensPerSecond(137.4) === "137", "speed formatter matches host thresholds");
+check(helpers?.formatCacheHitPercent(0, 100) === "0" && helpers?.formatCacheHitPercent(100, 100) === "100", "cache percentage handles both ends");
+const partial = helpers?.formatCacheHitPercent(9999, 10000);
+check(partial !== "100" && partial?.startsWith("99.9"), "cache percentage never rounds a partial hit up to 100", String(partial));
 
 // ---- turn-rail hider helpers ----
-const helpers = mod.__test;
 check(helpers?.parseTurnLabel("跳转到第 3 轮") === 3, "rail label parses the turn number");
 check(helpers?.parseTurnLabel("Turn 12") === 12, "rail label parses an english label");
 check(helpers?.parseTurnLabel("没有数字") === undefined, "rail label without a number yields undefined");
