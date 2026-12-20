@@ -28,6 +28,21 @@ const lines = decodeZstdFrames(readFileSync(file)).split("\n").filter((line) => 
 const events = lines.slice(1).map((line) => JSON.parse(line));
 const SURFACE_TYPES = new Set(["system/message", "developer/message", "user/message", "assistant/message", "tool/result"]);
 
+// On disk the host compacts sourceEventSeqs into inclusive [start, end] pairs.
+// Expand them before comparing against the removed surface nodes.
+function expandSourceRefs(value) {
+  if (!Array.isArray(value)) return [];
+  const flat = [];
+  for (const entry of value) {
+    if (Array.isArray(entry) && entry.length === 2 && Number.isSafeInteger(entry[0]) && Number.isSafeInteger(entry[1]) && entry[1] >= entry[0]) {
+      for (let seq = entry[0]; seq <= entry[1]; seq += 1) flat.push(seq);
+    } else if (typeof entry === "number" && Number.isSafeInteger(entry)) {
+      flat.push(entry);
+    }
+  }
+  return flat;
+}
+
 const surface = [];
 let protectedHead;
 const problems = [];
@@ -48,7 +63,7 @@ for (const event of events) {
     continue;
   }
   const removed = surface.slice(first, last + 1);
-  const sources = Array.isArray(event.sourceEventSeqs) ? event.sourceEventSeqs : [];
+  const sources = expandSourceRefs(event.sourceEventSeqs);
   const missing = removed.filter((seq) => !sources.includes(seq));
   if (missing.length > 0) {
     problems.push({
@@ -72,3 +87,4 @@ for (const problem of problems.slice(0, 6)) {
   console.log(`\nseq=${e.seq} type=${e.type} op=${JSON.stringify(e.surfaceOp)} src=${JSON.stringify(e.sourceEventSeqs)?.slice(0, 200)}`);
   console.log(`data keys=${Object.keys(e.data ?? {})} reason=${problem.reason}`);
 }
+if (problems.length > 0) process.exitCode = 1;

@@ -33,6 +33,13 @@ const appended = [];
 const agent = {
   status: "idle",
   inbox: { nextStep: [] },
+  cancelled: false,
+  cancel(kind, opts) {
+    this.cancelled = true;
+    this.status = "idle";
+    return { kind, opts };
+  },
+  async whenIdle() {},
   session: {
     surface: { nodes: [8, 9, 14, 33] },
     seq: 34,

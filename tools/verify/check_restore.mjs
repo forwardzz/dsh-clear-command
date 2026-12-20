@@ -86,6 +86,22 @@ function surfaceNodes(seqs) {
 const nodes = surfaceNodes(events);
 const lastEvent = events[events.length - 1];
 console.log(`surface nodes=${nodes.length} head=${nodes[0]} tail=${nodes[nodes.length - 1]} lastSeq=${lastEvent.seq}`);
+const eventBySeq = new Map(events.map((event) => [event.seq, event]));
+const systemNodes = nodes.filter((seq) => eventBySeq.get(seq)?.type === "system/message");
+const systemSet = new Set(systemNodes);
+const historyNodes = nodes.filter((seq) => !systemSet.has(seq));
+console.log(`surface system nodes=${systemNodes.length} clearable nodes=${historyNodes.length}`);
+if (historyNodes.length < 1) {
+  console.log("SKIP: this session has no history nodes to clear");
+  process.exit(0);
+}
+let expectedRanges = 0;
+let previousIndex = -1;
+nodes.forEach((seq, index) => {
+  if (systemSet.has(seq)) return;
+  if (previousIndex === -1 || index !== previousIndex + 1) expectedRanges += 1;
+  previousIndex = index;
+});
 
 // ---- run the fixed plugin handler against a stub session backed by the real log ----
 const mod = await import(new URL("../../lib/index.js", import.meta.url).href);
@@ -97,7 +113,7 @@ mod.apply({
 
 const appended = [];
 const session = {
-  surface: { nodes: [...nodes] },
+  surface: { nodes: [...nodes], systemNodes },
   seq: events.length,
   append(type, data, opts) {
     const event = {
@@ -112,7 +128,18 @@ const session = {
     return event;
   },
 };
-const agent = { status: "idle", inbox: { nextStep: [] }, session };
+const agent = {
+  status: "idle",
+  inbox: { nextStep: [] },
+  session,
+  cancelled: false,
+  cancel(kind, opts) {
+    this.cancelled = true;
+    this.status = "idle";
+    return { kind, opts };
+  },
+  async whenIdle() {},
+};
 const result = await registered.get("clear").handler({ agent, rawInput: "", signal: undefined, commandId: "cmd-restore" });
 console.log(`/clear -> ${result.kind}: ${result.text}`);
 for (const event of appended) {
@@ -121,6 +148,15 @@ for (const event of appended) {
 
 const results = [];
 const check = (ok, label, extra = "") => results.push({ ok, label, extra });
+check(result.kind === "success", "fixed /clear handler returns success", `${result.kind}: ${result.text}`);
+check(appended.length === expectedRanges && appended.length > 0, "handler appends one replace per clearable range", `appended=${appended.length} expected=${expectedRanges}`);
+check(appended.every((event) => (event.sourceEventSeqs ?? []).every((seq) => !systemSet.has(seq))), "no system node is listed as shadowed");
+check(appended.every((event) => {
+  const start = nodes.indexOf(event.surfaceOp?.startSeq);
+  const end = nodes.indexOf(event.surfaceOp?.endSeq);
+  if (start < 0 || end < start) return false;
+  return nodes.slice(start, end + 1).every((seq) => !systemSet.has(seq));
+}), "no replacement range spans a system node");
 
 const knownEventTypes = new Set([...events.map((item) => item.type), "system/message", "user/message"]);
 

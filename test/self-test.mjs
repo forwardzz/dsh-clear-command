@@ -42,7 +42,7 @@ check(typeof registered?.handler === "function", "handler is function");
 check(registered?.input === undefined, "no input descriptor (single `execute` dispatch)");
 
 // ---- 2. 正常清空：一条 user/message 承载 replace ----
-function makeAgent({ nodes, status = "idle", failOnType }) {
+function makeAgent({ nodes, status = "idle", failOnType, systemNodes, whenIdleImpl, onCancel }) {
 	const appended = [];
 	const session = {
 		surface: { nodes },
@@ -53,6 +53,7 @@ function makeAgent({ nodes, status = "idle", failOnType }) {
 			return { seq: 900 + appended.length, type, data };
 		},
 	};
+	if (Array.isArray(systemNodes)) session.surface.systemNodes = systemNodes;
 	const agent = {
 		status,
 		session,
@@ -61,9 +62,12 @@ function makeAgent({ nodes, status = "idle", failOnType }) {
 		cancel(kind, opts) {
 			this.cancelled = true;
 			this.status = "idle";
+			if (typeof onCancel === "function") onCancel(this);
 			return { kind, opts };
 		},
-		async whenIdle() {},
+		async whenIdle() {
+			if (typeof whenIdleImpl === "function") await whenIdleImpl();
+		},
 	};
 	return { agent, appended };
 }
@@ -153,6 +157,50 @@ check(!("turn" in (ev.data ?? {})) && !("step" in (ev.data ?? {})), "marker carr
 	};
 	const r9 = viewCommand.handler({ agent: agent9, rawInput: "", signal: undefined, commandId: "cmd-9" });
 	check(r9.kind === "error" && r9.text.includes("no surface"), "/clearview failure becomes an error result", r9.text);
+}
+
+// ---- 11. Incremental system/message nodes between turns (and after the last turn) survive ----
+{
+	const { agent: a10, appended: ap10 } = makeAgent({ nodes: [8, 15, 16, 17, 30, 31], systemNodes: [8, 16, 31] });
+	const r10 = await registered.handler({ agent: a10, rawInput: "", signal: undefined, commandId: "cmd-10" });
+	check(r10.kind === "success", "multi-range clear succeeds", JSON.stringify(r10));
+	check(ap10.length === 2, "a system node mid-history splits clearing into two replace events", JSON.stringify(ap10.map((item) => item.opts?.surfaceOp)));
+	check(JSON.stringify(ap10[0]?.opts?.surfaceOp) === JSON.stringify({ op: "replace", startSeq: 15, endSeq: 15 }), "first segment covers only the first turn", JSON.stringify(ap10[0]?.opts?.surfaceOp));
+	check(JSON.stringify(ap10[1]?.opts?.surfaceOp) === JSON.stringify({ op: "replace", startSeq: 17, endSeq: 30 }), "second segment resumes after the system update and skips trailing system node", JSON.stringify(ap10[1]?.opts?.surfaceOp));
+	check(JSON.stringify(ap10[1]?.opts?.sourceEventSeqs) === JSON.stringify([17, 30]), "sourceEventSeqs only lists non-system nodes", JSON.stringify(ap10[1]?.opts?.sourceEventSeqs));
+	check(r10.sourceEventSeq === 902, "result points at the last replace event", String(r10.sourceEventSeq));
+	check(ap10.every((item) => item.data.content[0].text === MARKER_TEXT), "every segment carries the placeholder marker");
+}
+// ---- 12. /clearview keeps system nodes out of the hidden count ----
+{
+	const { agent: a11, appended: ap11 } = makeAgent({ nodes: [8, 15, 16, 17], systemNodes: [8, 16] });
+	const r11 = await viewCommand.handler({ agent: a11, rawInput: "", signal: undefined, commandId: "cmd-11" });
+	check(r11.kind === "success" && r11.text.startsWith("已从视图清除 2 条记录"), "/clearview counts only non-system nodes", r11.text);
+	check(ap11.length === 0, "/clearview still writes no event when system nodes are present", String(ap11.length));
+}
+// ---- 13. idle-looking maintenance still cancels and waits before clearing ----
+{
+	let releaseIdle;
+	let waited = false;
+	let cancelled = 0;
+	const { agent: a12, appended: ap12 } = makeAgent({
+		nodes: [8, 9, 14],
+		status: "idle",
+		onCancel() {
+			cancelled += 1;
+		},
+		whenIdleImpl() {
+			waited = true;
+			return new Promise((resolve) => { releaseIdle = resolve; });
+		},
+	});
+	const pending = registered.handler({ agent: a12, rawInput: "", signal: undefined, commandId: "cmd-12" });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	check(cancelled === 1 && waited === true, "clear always cancels even when status is idle", `${cancelled}/${waited}`);
+	check(ap12.length === 0, "clear waits for maintenance whenIdle before appending", String(ap12.length));
+	releaseIdle();
+	const r12 = await pending;
+	check(r12.kind === "success" && ap12.length === 1, "maintenance clear finishes after idle", r12.text);
 }
 
 const failed = results.filter((r) => !r.ok);
