@@ -1,6 +1,6 @@
 {
   "name": "dsh-clear-command",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "type": "module",
   "description": "Adds /clear and /clearview to DeepSeek Harness: clear a session's history and model context while keeping its id, title and sidebar slot, or hide the transcript without touching model memory.",
   "main": "lib/index.js",
