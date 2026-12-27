@@ -34,7 +34,7 @@ dsh plugin --profile tui add dsh-clear-command
 dsh plugin --profile tui add github:forwardzz/dsh-clear-command
 ```
 
-安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2 || ^0.2.2-rc.5 || ^0.3.0-rc.2`、Node `^22.19.0 || >=24.0.0`。
+安装后重启 DSH；升级客户端代码后刷新页面。要求 DSH `^0.1.5-rc.2 || ^0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-rc.1`、Node `^22.19.0 || >=24.0.0`。
 
 ## 说明
 
@@ -43,6 +43,7 @@ dsh plugin --profile tui add github:forwardzz/dsh-clear-command
 - `/clear` 后的底部与右栏统计都按清空时记录的全日志投影基线取差值，只反映 `/clear` 之后已结算的助手步骤；宿主整体投影仍保留全日志数据，插件只在显示层重置。基线按会话保存在 `localStorage`，写入失败时退化为当前页面内存。
 - 选择预设时，只有宿主确认清空成功才会继续；命令报错、RPC 拒绝或请求异常都不会新建会话、切换预设或归档旧会话。
 - 只影响当前会话；其他会话、工作区文件和归档快照不受影响。
+- 兼容 DSH `0.4.0+`：宿主移除了 `assistant-step` 最终节点上的 `timing` 字段，清空后的实时输出速度（tok/s）依赖宿主 `sessionStats` 投影；无投影的降级路径仍统计轮数、步数与 token，但速度为空。远程服务键优先按 `remote:<namespace>` 查找，并回退到旧版 `remote.<namespace>`。
 
 ## License
 

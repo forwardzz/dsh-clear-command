@@ -567,6 +567,61 @@ pickerCalls.length = 0;
 await spec.ui.onSelect({ id: "__inplace__" }, { sessionId: "s1" });
 check(pickerCalls.length === 1 && pickerCalls[0]?.[0] === "execute", "the in-place row only clears", JSON.stringify(pickerCalls));
 
+// ---- DSH 0.4.0+ canonical `remote:<namespace>` service keys ----
+{
+  const savedResponses = pickerClearResponse;
+  const savedStubs = {
+    "remote.agentPresets": pickerStubs["remote.agentPresets"],
+    "remote.commands": pickerStubs["remote.commands"],
+    "remote.session": pickerStubs["remote.session"],
+  };
+  const canonicalCommands = {
+    async execute(sessionId, line, attachments) {
+      pickerCalls.push(["execute-canonical", sessionId, line, attachments]);
+      return { ok: true, value: { result: { kind: "success", sourceEventSeq: 902, text: "已清空" } } };
+    },
+  };
+  const canonicalSession = { rename: async (request) => ({ ok: true, value: { title: request.title, seq: 1 } }) };
+  const dottedSession = { rename: async (request) => ({ ok: true, value: { title: request.title, seq: 2 } }) };
+  const fakeCtx = (services) => ({ get: (key) => services[key] });
+  try {
+    const { tryRemoteService } = mod.__test;
+    check(typeof tryRemoteService === "function", "tryRemoteService helper is exposed for tests");
+    check(tryRemoteService(fakeCtx({ "remote:session": canonicalSession }), "session") === canonicalSession,
+      "tryRemoteService resolves the canonical remote:<ns> key when remote.<ns> is absent");
+    check(tryRemoteService(fakeCtx({ "remote.session": dottedSession }), "session") === dottedSession,
+      "tryRemoteService falls back to the dotted remote.<ns> key");
+    check(tryRemoteService(fakeCtx({ "remote:session": canonicalSession, "remote.session": dottedSession }), "session") === canonicalSession,
+      "tryRemoteService prefers the canonical remote:<ns> key over the dotted one");
+
+    // End-to-end: dotted namespace keys absent, colon keys present.
+    delete pickerStubs["remote.agentPresets"];
+    delete pickerStubs["remote.commands"];
+    delete pickerStubs["remote.session"];
+    pickerStubs["remote:agentPresets"] = { list: async () => ({ ok: true, value: roster }) };
+    pickerStubs["remote:commands"] = canonicalCommands;
+    pickerStubs["remote:session"] = canonicalSession;
+
+    const colonOptions = await spec.ui.options({ sessionId: "s1" });
+    check(colonOptions.length === 3 && colonOptions[2]?.label === "Router",
+      "the preset roster is read through remote:agentPresets when the dotted key is absent",
+      JSON.stringify(colonOptions.map((option) => option.id)));
+
+    pickerCalls.length = 0;
+    await spec.ui.onSelect({ id: "__inplace__" }, { sessionId: "s1" });
+    check(pickerCalls.length === 1 && pickerCalls[0]?.[0] === "execute-canonical" && pickerCalls[0]?.[2] === "/clear",
+      "the clear command is executed through remote:commands when the dotted key is absent",
+      JSON.stringify(pickerCalls));
+  } finally {
+    delete pickerStubs["remote:agentPresets"];
+    delete pickerStubs["remote:commands"];
+    delete pickerStubs["remote:session"];
+    for (const [key, value] of Object.entries(savedStubs)) pickerStubs[key] = value;
+    pickerClearResponse = savedResponses;
+    pickerCalls.length = 0;
+  }
+}
+
 // ---- rail/footer DOM hider is scoped to the active session dock and rail ----
 {
   class FakeEl {
@@ -923,6 +978,54 @@ check(pickerCalls.length === 1 && pickerCalls[0]?.[0] === "execute", "the in-pla
     else delete globalThis.navigator;
     h.clearMemoryRecords();
   }
+
+  // ---- panel element id parsing: session-* and legacy bare ids, never toggle ----
+  check(h.panelSessionId({ id: "dsh-session-panel-session-abc-123" }) === "session-abc-123",
+    "panel id keeps the session-* session id", h.panelSessionId({ id: "dsh-session-panel-session-abc-123" }));
+  check(h.panelSessionId({ id: "dsh-session-panel-550e8400-e29b-41d4-a716-446655440000" }) === "550e8400-e29b-41d4-a716-446655440000",
+    "panel id accepts a legacy bare UUID session id", h.panelSessionId({ id: "dsh-session-panel-550e8400-e29b-41d4-a716-446655440000" }));
+  check(h.panelSessionId({ id: "dsh-session-panel-toggle-session-abc" }) === "",
+    "panel toggle elements are never treated as sessions", h.panelSessionId({ id: "dsh-session-panel-toggle-session-abc" }));
+  check(h.panelSessionId({ id: "dsh-session-panel-" }) === "",
+    "an empty panel session id is rejected", h.panelSessionId({ id: "dsh-session-panel-" }));
+  check(h.panelSessionId(null) === "" && h.panelSessionId(undefined) === "" && h.panelSessionId({ id: 42 }) === ""
+    && h.panelSessionId({ id: "other-session-abc" }) === "",
+    "null, non-string, and unprefixed panel ids are rejected");
+}
+
+// ---- DSH 0.4.0+ assistant-step finalNode without timing degrades safely ----
+{
+  const noTimingNodes = [
+    { key: "c1", kind: "command", data: { name: "clear", outcome: { kind: "success", sourceEventSeq: 50 } } },
+    { key: "n1", kind: "assistant-step", anchorSeq: 70, visibility: "visible", data: { status: "done", finalNode: { turn: 3, usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 900 } } } },
+    { key: "n2", kind: "assistant-step", anchorSeq: 80, visibility: "visible", data: { status: "done", finalNode: { turn: 3, usage: { inputTokens: 200, outputTokens: 30, cacheReadTokens: 100 } } } },
+    { key: "n3", kind: "assistant-step", anchorSeq: 90, visibility: "visible", data: { status: "done", finalNode: { turn: 4, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0 } } } },
+  ];
+  const noTimingInfo = helpers?.computeFreshStats(noTimingNodes);
+  check(noTimingInfo?.active === true && noTimingInfo?.clearMarker === 50,
+    "DSH 0.4.0 steps without finalNode.timing still anchor at /clear", JSON.stringify(noTimingInfo));
+  check(noTimingInfo?.activity?.turns === 2 && noTimingInfo?.activity?.steps === 3 && noTimingInfo?.activity?.speed === null,
+    "steps without timing count turns/steps but report no speed", JSON.stringify(noTimingInfo?.activity));
+  check(noTimingInfo?.usage?.uncachedInputTokens === 400 && noTimingInfo?.usage?.outputTokens === 100 && noTimingInfo?.usage?.cacheReadTokens === 1000,
+    "steps without timing still aggregate token usage", JSON.stringify(noTimingInfo?.usage));
+  let detailedNoTiming;
+  let compactNoTiming;
+  let footerError = "";
+  try {
+    detailedNoTiming = helpers?.freshFooterReadings(noTimingInfo);
+    compactNoTiming = helpers?.freshFooterReadings(noTimingInfo, { compact: true });
+  } catch (error) {
+    footerError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  }
+  check(footerError === "", "freshFooterReadings does not throw for DSH 0.4.0 steps without timing", footerError);
+  check(detailedNoTiming?.[0]?.text === "2 轮 3 步" && !String(detailedNoTiming?.[0]?.text).includes("tok/s"),
+    "detailed footer omits speed when host timing is unavailable", JSON.stringify(detailedNoTiming));
+  check(detailedNoTiming?.[1]?.text === "1.5K tok · 缓存命中 71%",
+    "detailed footer keeps token and cache readings without timing", JSON.stringify(detailedNoTiming?.[1]));
+  check(Array.isArray(compactNoTiming) && compactNoTiming.every((part) => !String(part?.text).includes("tok/s")),
+    "compact footer never fabricates a tok/s reading without timing", JSON.stringify(compactNoTiming));
+  check(compactNoTiming?.length === 1 && compactNoTiming[0]?.text === "缓存命中 71%",
+    "compact footer keeps only the cache-hit pill without timing", JSON.stringify(compactNoTiming));
 }
 
 
